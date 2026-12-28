@@ -56,7 +56,7 @@ type Service = {
   resolveSource(url: string): Promise<unknown>;
   inspectSource(id: string): Promise<unknown>;
   listTasks(source: SourceConfig): Promise<unknown>;
-  createTask(source: SourceConfig, name: string, due?: TaskDate): Promise<unknown>;
+  createTask(source: SourceConfig, name: string, due?: TaskDate, section?: string): Promise<unknown>;
   updateTask(source: SourceConfig, id: string, changes: TaskChanges, expected: Task): Promise<unknown>;
 };
 
@@ -221,6 +221,7 @@ function cleanTask(value: unknown, sourceId: string, provider: SourceProvider = 
     status: typeof item.status === "string" ? item.status : "",
     completed: typeof item.completed === "boolean" ? item.completed : false,
     lastEdited: typeof item.lastEdited === "string" ? item.lastEdited : new Date().toISOString(),
+    ...(typeof item.section === "string" ? { section: item.section } : {}),
     ...(Array.isArray(item.owners) ? { owners: cleanTaskOwners(item.owners) } : {}),
   };
 }
@@ -1271,7 +1272,9 @@ export class DesktopRuntime {
     if (!service) throw new Error("The source is offline; reconnect before creating a task");
     const refreshed = await this.inspect(source);
     if (!this.isSyncCurrent(this.sourceGeneration, service, source) || !this.state.sources.some(item => item.id === sourceId)) throw new Error("The connection or source changed; refresh before creating a task");
-    const created = await service.createTask(refreshed, name, due);
+    const section = value.section === undefined ? undefined : stringValue(value.section, "section");
+    if (section && (refreshed.provider ?? "notion") !== "notion") throw new Error("Sections require a Notion source");
+    const created = section ? await service.createTask(refreshed, name, due, section) : await service.createTask(refreshed, name, due);
     if (!this.isSyncCurrent(this.sourceGeneration, service, source) || !this.state.sources.some(item => item.id === sourceId)) throw new Error(`The task was created in ${source.provider === "plane" ? "Plane" : "Notion"}, but its source was disconnected. Reconnect to view it`);
     this.sourceGeneration += 1;
     this.state.sync.syncing = false;

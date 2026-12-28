@@ -126,6 +126,7 @@ function cleanTasks(value: unknown): Task[] {
       status: item.status,
       completed: item.completed,
       lastEdited: item.lastEdited,
+      ...(typeof item.section === "string" ? { section: item.section } : {}),
       ...(Array.isArray(item.owners) ? { owners: cleanTaskOwners(item.owners) } : {}),
     });
     seen.add(`${item.sourceId}:${item.id}`);

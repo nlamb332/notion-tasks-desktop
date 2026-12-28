@@ -20,12 +20,14 @@ try {
    const schema=i=>({id:ids[i],parent:{database_id:dbs[i]},title:[{plain_text:names[i]}],properties:{
      [i?'Name':'Task']:{id:'title',name:i?'Name':'Task',type:'title',title:{}},
      [i?'Due':'Due Date']:{id:'due',name:i?'Due':'Due Date',type:'date',date:{}},
-     Status:{id:'status',name:'Status',type:'status',status:{options:[{id:'open',name:'Not started'},{id:'progress',name:'In progress'},{id:'done',name:'Done'}],groups:[{id:'todo',name:'To-do',option_ids:['open']},{id:'working',name:'In progress',option_ids:['progress']},{id:'complete',name:'Complete',option_ids:['done']}]}},
+     ...(!i ? {Section:{id:'section',name:'Section',type:'select',select:{options:[{id:'home',name:'Chores'},{id:'people',name:'Relationship'}]}}} : {}),
+     Status:{id:'status',name:'Status',type:'status',status:{options:[{id:'open',name:'Not started'},{id:'progress',name:'In progress'},{id:'wait',name:'Waiting for Response'},{id:'done',name:'Done'}],groups:[{id:'todo',name:'To-do',option_ids:['open']},{id:'working',name:'In progress',option_ids:['progress','wait']},{id:'complete',name:'Complete',option_ids:['done']}]}},
      ...(i?{'Status 1':{id:'unmapped',name:'Status 1',type:'select',select:{options:[{id:'blocked',name:'Blocked'}]}}}:{})
    }});
    const make=(id,i,name)=>({id,url:`https://www.notion.so/${id}`,parent:{data_source_id:ids[i]},last_edited_time:new Date().toISOString(),properties:{title:{id:'title',type:'title',title:[{plain_text:name}]},due:{id:'due',type:'date',date:{start:'2026-10-21',end:null}},status:{id:'status',type:'status',status:{id:'open',name:'Not started'}},unmapped:{id:'unmapped',type:'select',select:{id:'blocked',name:'Blocked'}}}});
    f.pages['aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa']=make('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',0,'Plan the week');
    f.pages['bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb']=make('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',1,'Example assignment');
+   f.pages['aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'].properties.Section={id:'section',type:'select',select:{id:'home',name:'Chores'}};
    globalThis.fetch=async(input,init={})=>{
     const url=new URL(String(input));const method=init.method||'GET';const p=url.pathname.replace('/v1','');
     if(url.origin!=='https://api.notion.com')throw new Error('Unexpected network request');
@@ -46,7 +48,7 @@ try {
       if(failure==='known')return reply({message:'mocked create rejected'},403);
       const body=JSON.parse(init.body);const i=ids.indexOf(body.parent.data_source_id);const id=`cccccccc-cccc-cccc-cccc-${String(f.next++).padStart(12,'0')}`;
       const next=make(id,i,'');f.pages[id]=next;f.blockChildren[id]=body.children||[];
-      const fields=body.properties;for(const [key,val]of Object.entries(fields)){if(key==='title')next.properties.title.title=val.title.map(x=>({plain_text:x.text.content}));else if(key==='due')next.properties.due.date=val.date;else if(key==='status'){const s=schema(i).properties.Status.status.options.find(x=>x.id===val.status.id);next.properties.status.status=s;}}
+      const fields=body.properties;for(const [key,val]of Object.entries(fields)){if(key==='title')next.properties.title.title=val.title.map(x=>({plain_text:x.text.content}));else if(key==='due')next.properties.due.date=val.date;else if(key==='section')next.properties.Section={id:'section',type:'select',select:schema(i).properties.Section.select.options.find(o=>o.id===val.select.id)};else if(key==='status'){const s=schema(i).properties.Status.status.options.find(x=>x.id===val.status.id);next.properties.status.status=s;}}
       f.writes.push({method,body});const createdName=body.properties.title.title.map(x=>x.text.content).join('');if(createdName===f.pauseCreateName){f.pendingCreateName=createdName;await new Promise(resolve=>{f.releaseCreate=resolve;});f.pendingCreateName=null;}return failure==='ambiguous'?reply({message:'mocked gateway timeout after create'},500):reply({id});
     }
     if(p.startsWith('/pages/')){
@@ -76,6 +78,22 @@ try {
  await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
  await page.evaluate(s=>window.desktop.saveSource(s),sources[0]);
  assert.equal((await page.evaluate(()=>window.desktop.getState())).sources.length,2);
+ await page.locator('.section-item').filter({hasText:'Chores'}).click({timeout:5000});
+ await page.getByRole('button',{name:'Kanban',exact:true}).click();
+ const lane=name=>page.locator('.lane').filter({has:page.locator('h3',{hasText:name})});
+ const card=page.locator('.lane article');
+ await expect(card).toHaveCount(1);
+ await expect(card).toContainText('Plan the week');
+ await card.dragTo(lane('Waiting for Response'));
+ await expect(lane('Waiting for Response').locator('article')).toHaveCount(1);
+ await card.locator('select').selectOption('Done');
+ await expect(lane('Done').locator('article')).toHaveCount(1);
+ await card.locator('select').selectOption('Not started');
+ await expect(lane('Not started').locator('article')).toHaveCount(1);
+ await page.locator('.section-item').filter({hasText:'Relationship'}).click({timeout:5000});
+ await expect(card).toHaveCount(0);
+ await page.getByRole('button',{name:'All Tasks',exact:true}).click();
+ await page.getByRole('button',{name:'List',exact:true}).click();
  const school=state.tasks.find(t=>t.sourceId===sources[1].id);
  const updated=await page.evaluate(async t=>window.desktop.updateTask(t.id,{name:'Example assignment revised',status:'In progress'},t),school);
  assert.equal(updated.task.status,'In progress');
@@ -87,9 +105,9 @@ try {
  await app.evaluate(()=>{globalThis.__fixture.pages['bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'].properties.title.title=[{plain_text:'Changed in Notion'}];});
  const conflict=await page.evaluate(t=>window.desktop.updateTask(t.id,{name:'Stale edit'},t),before);
  assert.equal(conflict.conflict,true);assert.equal(conflict.task.name,'Changed in Notion');
- const bridgeCreated=await page.evaluate(s=>window.desktop.createTask(s.id,'Created through bridge',undefined,true),sources[0]);
+ const bridgeCreated=await page.evaluate(s=>window.desktop.createTask(s.id,'Created through bridge',undefined,true,'Relationship'),sources[0]);
  const bridgeTask=bridgeCreated.tasks.find(t=>t.name==='Created through bridge');
- assert.ok(bridgeTask);assert.ok(bridgeCreated.stars.includes(bridgeTask.id));
+ assert.ok(bridgeTask);assert.equal(bridgeTask.section,"Relationship");assert.ok(bridgeCreated.stars.includes(bridgeTask.id));
  const breakdownParent={provider:'notion',sourceId:sources[0].id,taskId:bridgeTask.id};
  const recoverySteps=[{name:'Recovery child one',estimateMinutes:20,order:0},{name:'Recovery child two',estimateMinutes:40,order:1}];
  const recoveryId='breakdown-restart-fixture';
@@ -195,7 +213,8 @@ try {
  assert.ok((await page.evaluate(()=>window.desktop.getState())).stars.includes(school.id));
  const fixture=await app.evaluate(()=>globalThis.__fixture);
  assert.equal(fixture.pages[school.id].properties.unmapped.select.name,'Blocked');
- assert.ok(fixture.writes.every(w=>Object.keys(w.body.properties).every(k=>['title','due','status'].includes(k))));
+ assert.deepEqual(fixture.writes.filter(w=>w.body.properties.section).map(w=>[w.method,w.body.properties.section]),[['POST',{select:{id:'people'}}]]);
+ assert.ok(fixture.writes.every(w=>Object.keys(w.body.properties).every(k=>['title','due','status','section'].includes(k))));
  const concurrentId='breakdown-concurrent-identity-fixture';const concurrentSteps=[{name:'Delayed breakdown child',estimateMinutes:30,order:0}];
  await app.evaluate(()=>{globalThis.__fixture.pauseCreateName='Delayed breakdown child';});
  const pendingBreakdown=page.evaluate(({id,parent,steps})=>window.desktop.createBreakdown(id,parent,steps),{id:concurrentId,parent:breakdownParent,steps:concurrentSteps});
@@ -228,5 +247,5 @@ try {
  assert.equal(restartedState.planning.operations.find(o=>o.id===restartId).status,'complete');
  assert.equal(restartedState.planning.tasks.find(x=>x.ref.taskId===restartChild.id).estimateMinutes,35);
  assert.deepEqual(errors,[]);
- console.log(JSON.stringify({result:'PASS',checks:['synthetic database URLs','two sources','duplicate source','persisted source tag color','explicit appearance preference','edit correct source','complete and reopen','conflict','create','partial breakdown links and estimates','known failure and safe resume','ambiguous outcome and explicit reconciliation','restart recovery','duplicate child prevention','concurrent task creation keeps exact provider identity','offline writes blocked','offline local star','Status 1 untouched','renderer list and detail','encrypted credential storage','disconnect deletes credential','last successful sync persisted'],writes:fixture.writes.length,data,screenshots:['.cache/tasks.png','.cache/details.png','.cache/compact.png']},null,2));
+ console.log(JSON.stringify({result:'PASS',checks:['section filtering and creation','Kanban drop, complete and reopen','synthetic database URLs','two sources','duplicate source','persisted source tag color','explicit appearance preference','edit correct source','complete and reopen','conflict','create','partial breakdown links and estimates','known failure and safe resume','ambiguous outcome and explicit reconciliation','restart recovery','duplicate child prevention','concurrent task creation keeps exact provider identity','offline writes blocked','offline local star','Status 1 untouched','renderer list and detail','encrypted credential storage','disconnect deletes credential','last successful sync persisted'],writes:fixture.writes.length,data,screenshots:['.cache/tasks.png','.cache/details.png','.cache/compact.png']},null,2));
 }finally{await app.close();}

@@ -52,12 +52,14 @@ import {
   listCounts,
   type ListId,
   sourceForTask,
+  sourceViews,
   sourceStatusOptions,
   taskStatusTone,
   taskDateFromInputs,
   timeInputValue,
 } from './utils';
 import { useTaskCompletion } from './completion';
+import { StatusBoard } from './StatusBoard';
 import './styles.css';
 
 type ViewId = ListId | 'settings' | 'planning';
@@ -158,6 +160,8 @@ function App() {
   const [activeView, setActiveView] = useState<ViewId>('today');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [board, setBoard] = useState(false);
+  const showBoard = board && activeView === 'all' && !serverState?.settings.compact;
   const [filters, setFilters] = useState(emptyFilters);
   const [showFilters, setShowFilters] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -215,8 +219,10 @@ function App() {
   const selectedTask = state?.tasks.find((task) => task.id === selectedTaskId) ?? null;
   const filteredTasks = useMemo(() => {
     if (!state || activeView === 'settings' || activeView === 'planning') return [];
-    return filterTasks(state.tasks, activeView, state.stars, filters, query, state.sources, new Date(), state.settings.showOverdue);
-  }, [activeView, filters, query, state]);
+    const now = new Date();
+    const tasks = filterTasks(state.tasks, activeView, state.stars, filters, query, state.sources, now, state.settings.showOverdue);
+    return showBoard ? tasks.concat(filterTasks(state.tasks, 'completed', state.stars, filters, query, state.sources, now)) : tasks;
+  }, [activeView, filters, query, state, showBoard]);
   const statusOptions = useMemo(() => {
     if (!state) return [];
     return [...new Set(state.tasks.map((task) => task.status).filter(Boolean))].sort((a, b) => a.localeCompare(b));
@@ -255,15 +261,17 @@ function App() {
     }
   }
 
-  async function createTask(sourceId: string, name: string, due?: TaskDate, favorite = false): Promise<Task | null> {
+  async function createTask(viewId: string, name: string, due?: TaskDate, favorite = false): Promise<Task | null> {
     if (!apiAvailable() || !name.trim()) return null;
+    const view = sourceViews(state?.sources ?? []).find(v => v.id === viewId);
+    const sourceId = view?.source.id ?? viewId;
     if (state && !state.sync.onlineSources.includes(sourceId)) {
       setNotice('This source is offline. Reconnect it before adding tasks.');
       return null;
     }
     try {
       const beforeIds = new Set(state?.tasks.map((task) => task.id) ?? []);
-      const next = await window.desktop.createTask(sourceId, name.trim(), due, favorite);
+      const next = await window.desktop.createTask(sourceId, name.trim(), due, favorite, view?.section || undefined);
       const created = next.tasks.find((task) => !beforeIds.has(task.id) && task.sourceId === sourceId) ?? null;
       try {
         setState(await window.desktop.setSettings({ lastSourceId: sourceId }));
@@ -345,8 +353,14 @@ function App() {
             ) : activeView === 'planning' ? <PlanningView state={state} draft={planDraft} onDraft={setPlanDraft} onState={setState} onNotice={setNotice} onSelectTask={selectTask} onDiagnostics={() => { setSettingsSection('diagnostics'); chooseView('settings'); }} /> : (
               <>
                 {showFilters ? <FilterBar state={state} filters={filters} statusOptions={statusOptions} onFilters={setFilters} /> : null}
-                <TaskListHeader activeView={activeView} count={filteredTasks.length} showOverdue={Boolean(state.settings.showOverdue)} onShowOverdue={(showOverdue) => void setAppSettings({ showOverdue })} onAddTask={() => openDraft(filters.sourceId || state.settings.lastSourceId || state.sources[0]?.id || '')} canAddTask={state.sources.length > 0} />
-                <TaskList
+                <TaskListHeader section={sourceViews(state.sources).find(v => v.id === filters.sourceId)?.section} board={showBoard} onBoard={() => {
+                  if (activeView !== 'all') chooseView('all', true);
+                  setBoard(!showBoard);
+                }} activeView={activeView} count={filteredTasks.length} showOverdue={Boolean(state.settings.showOverdue)} onShowOverdue={(showOverdue) => void setAppSettings({ showOverdue })} onAddTask={() => openDraft(filters.sourceId || state.settings.lastSourceId || state.sources[0]?.id || '')} canAddTask={state.sources.length > 0} />
+                {showBoard ? <StatusBoard state={state} tasks={filteredTasks} viewId={filters.sourceId}
+                  onSelect={selectTask} onNotice={setNotice} onUpdate={task => setState(current => current && ({
+                    ...current, tasks: current.tasks.map(t => t.id === task.id && t.sourceId === task.sourceId ? task : t)
+                  }))} /> : <TaskList
                   state={state}
                   tasks={filteredTasks}
                   activeView={activeView}
@@ -354,7 +368,7 @@ function App() {
                   onSelect={selectTask}
                   onToggleStar={toggleStar}
                   onToggleComplete={toggleComplete}
-                />
+                />}
               </>
             )}
           </main>
@@ -379,7 +393,10 @@ function Sidebar({ state, activeView, counts, onView, onSource, onSettings }: { 
       <div className="sidebar-divider" />
       <div className="source-heading"><p className="nav-label">Sources</p><button aria-label="Add source" title="Add source" onClick={() => onSettings('sources')}><Plus size={15} /></button></div>
       <div className="source-list">
-        {state.sources.map((source) => <button className="source-item" key={source.id} onClick={() => onSource(source.id)}><span className={`source-dot ${sourceColor(source.id, source.color)}`} /><span title={source.name}>{source.name}</span><small className={`provider-mini ${providerOf(source)}`}>{providerSourceLabel(source)}</small>{state.sync.errors[source.id] ? <span className="source-error-dot" title={state.sync.errors[source.id]} /> : null}</button>)}
+        {sourceViews(state.sources).map(({ source, id, section, name }) => section ?
+          <button className="source-item section-item" key={id} title={name} onClick={() => onSource(id)}>
+            <span aria-hidden="true">↳</span><span>{section}</span>
+          </button> : <button className="source-item" key={source.id} onClick={() => onSource(source.id)}><span className={`source-dot ${sourceColor(source.id, source.color)}`} /><span title={source.name}>{source.name}</span><small className={`provider-mini ${providerOf(source)}`}>{providerSourceLabel(source)}</small>{state.sync.errors[source.id] ? <span className="source-error-dot" title={state.sync.errors[source.id]} /> : null}</button>)}
         {!state.sources.length ? <p className="muted sidebar-empty">Connect Notion or Plane in Settings.</p> : null}
       </div>
     </div>
@@ -396,7 +413,7 @@ function TopBar({ activeView, state, sourceId, onSource, query, onQuery, showFil
   return <header className="topbar">
     <div className="topbar-title"><div><h1>{currentLabel}</h1>{activeView === 'planning' ? <span>Seven local dates from today</span> : activeView !== 'settings' ? <span>{new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date())}</span> : <span>Make Notion Tasks work for you</span>}</div>{taskView ? <SyncStatus state={state} onRefresh={onRefresh} /> : null}</div>
     <div className="topbar-actions">
-      {taskView ? <select className="topbar-source-select" aria-label="Filter by source" value={sourceId} onChange={(event) => onSource(event.target.value)}><option value="">All sources</option>{state.sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}</select> : null}
+      {taskView ? <select className="topbar-source-select" aria-label="Filter by source" value={sourceId} onChange={(event) => onSource(event.target.value)}><option value="">All sources</option>{sourceViews(state.sources).map(view => <option key={view.id} value={view.id}>{view.name}</option>)}</select> : null}
       {taskView ? <label className="search-field"><Search size={16} /><input aria-label="Search tasks" placeholder="Search tasks" value={query} onChange={(event) => onQuery(event.target.value)} /></label> : null}
       {taskView ? <button className={`icon-button ${showFilters ? 'active' : ''}`} aria-label="Filter tasks" title="Filter tasks" onClick={onToggleFilters}><Filter size={17} /></button> : null}
       <button className="icon-button" aria-label="Refresh tasks" title="Refresh tasks" onClick={onRefresh}><RefreshCw size={17} className={state.sync.syncing ? 'spin' : ''} /></button>
@@ -418,7 +435,7 @@ function SyncStatus({ state, onRefresh }: { state: AppState; onRefresh: () => vo
 
 function FilterBar({ state, filters, statusOptions, onFilters }: { state: AppState; filters: typeof emptyFilters; statusOptions: string[]; onFilters: (filters: typeof emptyFilters) => void }) {
   return <div className="filter-bar" aria-label="Task filters">
-    <label><span>Source</span><select value={filters.sourceId} onChange={(event) => onFilters({ ...filters, sourceId: event.target.value })}><option value="">All sources</option>{state.sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}</select></label>
+    <label><span>Source</span><select value={filters.sourceId} onChange={(event) => onFilters({ ...filters, sourceId: event.target.value })}><option value="">All sources</option>{sourceViews(state.sources).map(view => <option key={view.id} value={view.id}>{view.name}</option>)}</select></label>
     <label><span>Owner</span><select aria-label="Owner filter" value={filters.owner} onChange={(event) => onFilters({ ...filters, owner: event.target.value })}><option value="">All owners</option>{ownerFilterOptions(state.tasks, state.sources).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
     <label><span>Status</span><select value={filters.status} onChange={(event) => onFilters({ ...filters, status: event.target.value })}><option value="">All statuses</option>{statusOptions.map((status) => <option key={status} value={status}>{status}</option>)}</select></label>
     <label><span>From</span><input type="date" value={filters.from} onChange={(event) => onFilters({ ...filters, from: event.target.value })} /></label>
@@ -433,9 +450,9 @@ function OverdueToggle({ checked, onChange }: { checked: boolean; onChange: (che
   return <label className="overdue-toggle"><input type="checkbox" role="switch" checked={checked} onChange={(event) => onChange(event.target.checked)} /><span>Show overdue</span></label>;
 }
 
-function TaskListHeader({ activeView, count, showOverdue, onShowOverdue, onAddTask, canAddTask }: { activeView: ListId; count: number; showOverdue: boolean; onShowOverdue: (checked: boolean) => void; onAddTask: () => void; canAddTask: boolean }) {
+function TaskListHeader({ section, board, onBoard, activeView, count, showOverdue, onShowOverdue, onAddTask, canAddTask }: { section?: string; board: boolean; onBoard: () => void; activeView: ListId; count: number; showOverdue: boolean; onShowOverdue: (checked: boolean) => void; onAddTask: () => void; canAddTask: boolean }) {
   const list = listDefinitions.find((item) => item.id === activeView);
-  return <div className="list-heading"><div><h2>{list?.label}</h2><span>{count} {count === 1 ? 'task' : 'tasks'}</span></div><div className="list-heading-controls"><button className="button button-primary list-add-task" aria-label="Add a task" onClick={onAddTask} disabled={!canAddTask}><Plus size={14} />Add task</button>{activeView === 'today' ? <OverdueToggle checked={showOverdue} onChange={onShowOverdue} /> : null}<span className="sort-note"><ArrowDownToLine size={14} /> Due date</span></div></div>;
+  return <div className="list-heading"><div><h2>{section && section + ' · '}{board ? 'Status board' : list?.label}</h2><span>{count} {count === 1 ? 'task' : 'tasks'}</span></div><div className="list-heading-controls"><button className="button button-secondary" onClick={onBoard} title="Switch between the open list and all statuses">{board ? 'List' : 'Kanban'}</button><button className="button button-primary list-add-task" aria-label="Add a task" onClick={onAddTask} disabled={!canAddTask}><Plus size={14} />Add task</button>{activeView === 'today' ? <OverdueToggle checked={showOverdue} onChange={onShowOverdue} /> : null}<span className="sort-note"><ArrowDownToLine size={14} /> Due date</span></div></div>;
 }
 
 function TaskList({ state, tasks, activeView, selectedTaskId, onSelect, onToggleStar, onToggleComplete }: { state: AppState; tasks: Task[]; activeView: ListId; selectedTaskId: string | null; onSelect: (task: Task) => void; onToggleStar: (task: Task) => void; onToggleComplete: (task: Task) => void }) {
@@ -464,7 +481,7 @@ function TaskRow({ state, task, selected, onSelect, onToggleStar, onToggleComple
 
 function CompactView({ state, owner, onOwner, activeView, onView, sourceId, onSource, tasks, query, onQuery, onToggleStar, onToggleComplete, onSelect, onDraft, onExpand, onRefresh, onShowOverdue }: { state: AppState; owner: string; onOwner: (owner: string) => void; activeView: ListId; onView: (view: ListId) => void; sourceId: string; onSource: (sourceId: string) => void; tasks: Task[]; query: string; onQuery: (value: string) => void; onToggleStar: (task: Task) => void; onToggleComplete: (task: Task) => void; onSelect: (task: Task) => void; onDraft: (sourceId: string, name: string) => void; onExpand: () => void; onRefresh: () => void; onShowOverdue: (checked: boolean) => void }) {
   return <div className="compact-shell">
-    <header className="compact-toolbar"><div className="brand compact-brand"><div className="brand-mark"><Check size={16} strokeWidth={3} /></div><strong>Notion Tasks</strong></div><SyncStatus state={state} onRefresh={onRefresh} /><select aria-label="Current list" value={activeView} onChange={(event) => onView(event.target.value as ListId)}>{listDefinitions.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select><select aria-label="Current source" value={sourceId} onChange={(event) => onSource(event.target.value)}><option value="">All sources</option>{state.sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}</select><button className="icon-button" aria-label="Refresh" onClick={onRefresh}><RefreshCw size={15} /></button><button className="icon-button" aria-label="Expand Notion Tasks" onClick={onExpand}><PanelLeft size={15} /></button></header>
+    <header className="compact-toolbar"><div className="brand compact-brand"><div className="brand-mark"><Check size={16} strokeWidth={3} /></div><strong>Notion Tasks</strong></div><SyncStatus state={state} onRefresh={onRefresh} /><select aria-label="Current list" value={activeView} onChange={(event) => onView(event.target.value as ListId)}>{listDefinitions.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select><select aria-label="Current source" value={sourceId} onChange={(event) => onSource(event.target.value)}><option value="">All sources</option>{sourceViews(state.sources).map(view => <option key={view.id} value={view.id}>{view.name}</option>)}</select><button className="icon-button" aria-label="Refresh" onClick={onRefresh}><RefreshCw size={15} /></button><button className="icon-button" aria-label="Expand Notion Tasks" onClick={onExpand}><PanelLeft size={15} /></button></header>
     <div className="compact-owner-filter"><label>Owner<select aria-label="Compact owner filter" value={owner} onChange={(event) => onOwner(event.target.value)}><option value="">All owners</option>{ownerFilterOptions(state.tasks, state.sources).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><small>Sources without an owner field stay visible.</small></div>
     <div className="compact-search"><Search size={15} /><input aria-label="Search compact tasks" placeholder="Search" value={query} onChange={(event) => onQuery(event.target.value)} /></div>
     {activeView === 'today' ? <div className="compact-list-options"><OverdueToggle checked={Boolean(state.settings.showOverdue)} onChange={onShowOverdue} /></div> : null}
@@ -481,8 +498,8 @@ function DraftPanel({ state, draft, onCreate, onCreated, onClose, onNotice }: { 
   const [favorite, setFavorite] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const online = Boolean(sourceId && state.sync.onlineSources.includes(sourceId));
-  const source = state.sources.find((item) => item.id === sourceId);
+  const source = sourceViews(state.sources).find(view => view.id === sourceId)?.source;
+  const online = Boolean(source && state.sync.onlineSources.includes(source.id));
   const dateOnly = providerOf(source) === 'plane';
 
   useEffect(() => {
@@ -526,7 +543,7 @@ function DraftPanel({ state, draft, onCreate, onCreated, onClose, onNotice }: { 
     <label className="detail-title"><input autoFocus value={title} onChange={(event) => setTitle(event.target.value)} aria-label="Task title" placeholder="Task name" /></label>
      <div className="detail-property"><div className="property-icon"><Calendar size={16} /></div><div className="property-content"><span className="property-label">Due date</span><div className="date-edit-row"><input type="date" value={date} onChange={(event) => setDate(event.target.value)} /><input type="time" value={time} disabled={!date || dateOnly} aria-label="Due time" onChange={(event) => setTime(event.target.value)} /><button className="clear-date" disabled={!date} onClick={() => { setDate(''); setTime(''); }}>Clear</button></div><span className="property-hint">{dateOnly ? 'Optional · Plane uses date-only due dates' : 'Optional · saved as your local time'}</span></div></div>
     <div className="detail-property"><div className={`property-icon ${favorite ? 'favorite-icon' : ''}`}><Star size={16} fill={favorite ? 'currentColor' : 'none'} /></div><label className="property-content favorite-option"><span className="favorite-option-main"><span className="property-label">Favorite</span><input aria-label="Favorite this task" type="checkbox" checked={favorite} onChange={(event) => setFavorite(event.target.checked)} disabled={saving} /></span><span className="property-hint">Keep this task in your Important list.</span></label></div>
-    <div className="detail-property"><div className="property-icon"><Database size={16} /></div><div className="property-content"><span className="property-label">Source</span><select aria-label="New task source" value={sourceId} onChange={(event) => setSourceId(event.target.value)} disabled={saving || !state.sources.length}>{state.sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}</select><span className="property-hint">{online ? 'Online · ready to save' : 'Offline · reconnect before saving'}</span></div></div>
+    <div className="detail-property"><div className="property-icon"><Database size={16} /></div><div className="property-content"><span className="property-label">Source</span><select aria-label="New task source" value={sourceId} onChange={(event) => setSourceId(event.target.value)} disabled={saving || !state.sources.length}>{sourceViews(state.sources).map(view => <option key={view.id} value={view.id}>{view.name}</option>)}</select><span className="property-hint">{online ? 'Online · ready to save' : 'Offline · reconnect before saving'}</span></div></div>
     {error ? <p className="form-error" role="alert">{error}</p> : null}
     <div className="detail-footer"><button className="button button-secondary" onClick={onClose}>Cancel</button><button className="button button-primary" disabled={saving || !title.trim() || !online} onClick={() => void save()}>{saving ? <LoaderCircle size={15} className="spin" /> : <Plus size={15} />}{saving ? 'Saving…' : 'Create task'}</button></div>
   </div></aside>;
@@ -820,7 +837,16 @@ function SourcesSettings({ state, onState, onNotice }: { state: AppState; onStat
     setResolving(true); setError(null);
     try { const next = await window.desktop.resolveSource(url.trim()); setCandidates(next); if (next.length === 1) choose(next[0]); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Unable to resolve that Notion or Plane URL.'); } finally { setResolving(false); }
   }
-  function choose(next: SourceCandidate) { setCandidate(next); setCandidates([]); setEditingId(state.sources.find((source) => source.databaseId === next.databaseId)?.id ?? null); setMapping(autoMapping(next)); }
+  function choose(next: SourceCandidate) {
+    const existing = state.sources.find(s => s.id === next.id);
+    if (existing && providerOf(existing) === 'notion' && /[?&]v=/.test(url) && next.properties.some(p => p.name === 'Section' && p.type === 'select')) {
+      setCandidates([]);
+      setCandidate(null);
+      setUrl('');
+      onNotice('Already connected. Refresh and choose a Section under ' + existing.name + ' in Sources.');
+      return;
+    }
+    setCandidate(next); setCandidates([]); setEditingId(state.sources.find((source) => source.databaseId === next.databaseId)?.id ?? null); setMapping(autoMapping(next)); }
   function remap(source: SourceConfig) { setCandidate(source); setEditingId(source.id); setMapping(source.mapping); setCandidates([]); setError(null); }
   async function save() {
     if (!apiAvailable() || !candidate || !mapping.title || !mapping.status) { setError('Choose a title and status property before saving.'); return; }

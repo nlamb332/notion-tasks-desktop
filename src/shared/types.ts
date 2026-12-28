@@ -16,7 +16,7 @@ export function cleanTaskOwners(value: unknown): TaskOwner[] {
  }
  return [...owners.values()];
 }
-export interface Task { id: string; sourceId: string; name: string; url: string; due: TaskDate; status: string; completed: boolean; lastEdited: string; owners?: TaskOwner[] }
+export interface Task { id: string; sourceId: string; name: string; url: string; due: TaskDate; status: string; completed: boolean; lastEdited: string; section?: string; owners?: TaskOwner[] }
 export interface TaskRef { provider: SourceProvider; sourceId: string; taskId: string }
 export interface TaskPlanning { ref: TaskRef; estimateMinutes: number | null; parent: TaskRef | null; stepOrder: number; selected: boolean }
 export interface CalendarEvent { id: string; title: string; start: string; end: string; allDay?: boolean; remote?: OwnedCalendarEventRef; ownership?: import("./calendar").CalendarOwnership }
@@ -83,7 +83,7 @@ export interface DesktopAPI {
  setSourceColor(sourceId: string, color: SourceColor): Promise<AppState>;
  removeSource(id: string): Promise<AppState>;
  refresh(): Promise<AppState>;
- createTask(sourceId: string, name: string, due?: TaskDate, favorite?: boolean): Promise<AppState>;
+ createTask(sourceId: string, name: string, due?: TaskDate, favorite?: boolean, section?: string): Promise<AppState>;
  updateTask(id: string, changes: TaskChanges, expected: Task): Promise<UpdateResult>;
  toggleStar(id: string): Promise<AppState>;
  setSettings(settings: Partial<DesktopSettings>): Promise<AppState>;

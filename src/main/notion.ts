@@ -264,6 +264,8 @@ function propertyFromPage(page: JsonRecord, mappedId: string): JsonRecord | unde
 }
 
 function pageTask(page: JsonRecord, source: SourceCandidate, mapping: SourceConfig["mapping"]): Task {
+  const sectionProperty = source.properties.find(p => p.type === "select" && p.name === "Section");
+  const section = sectionProperty && propertyFromPage(page, sectionProperty.id)?.select?.name;
   const titleProperty = propertyFromPage(page, mapping.title);
   const dueProperty = mapping.due ? propertyFromPage(page, mapping.due) : undefined;
   const statusProperty = propertyFromPage(page, mapping.status);
@@ -292,6 +294,7 @@ function pageTask(page: JsonRecord, source: SourceCandidate, mapping: SourceConf
     status,
     completed,
     lastEdited: String(page?.last_edited_time ?? ""),
+    ...(typeof section === "string" ? { section } : {}),
     ...(mapping.owner ? { owners: (propertyFromPage(page, mapping.owner)?.people ?? []).map((person: JsonRecord) => ({ id: String(person.id), name: String(person.name || person.person?.email || person.id) })) } : {}),
   };
 }
@@ -418,10 +421,16 @@ export class NotionService {
     return results;
   }
 
-  async createTask(source: SourceCandidate | SourceConfig, name: string, due?: TaskDate): Promise<Task> {
+  async createTask(source: SourceCandidate | SourceConfig, name: string, due?: TaskDate, section?: string): Promise<Task> {
     if (typeof name !== "string" || name.trim().length === 0) throw new TypeError("Task name must be a non-empty string.");
     const schema = await this.schemaSnapshot(source);
     const properties = this.writeProperties(schema.candidate, schema.mapping, { name, ...(due !== undefined ? { due } : {}) });
+    if (section) {
+      const field = schema.candidate.properties.find(p => p.type === "select" && p.name === "Section" && p.id !== schema.mapping.status);
+      const option = field?.options?.find(o => o.name === section);
+      if (!field || !option) throw new Error("Section unavailable. Refresh the source and try again.");
+      properties[field.id] = { select: { id: option.id } };
+    }
     const parent = idsEqual(schema.candidate.id, schema.candidate.databaseId)
       ? { database_id: schema.candidate.databaseId }
       : { data_source_id: schema.candidate.id };

@@ -116,6 +116,26 @@ export function sortTasks(tasks: Task[]): Task[] {
   });
 }
 
+// A section is a local view. Sync, planning, and writes always use the original source ID.
+export function sourceViews(sources: SourceConfig[]) {
+  return sources.flatMap(source => {
+    const field = source.properties.find(p => p.type === 'select' && p.name === 'Section' && p.id !== source.mapping.status);
+    const sections = (source.provider ?? 'notion') === 'notion' ? field?.options ?? [] : [];
+    return [{ id: source.id, source, section: '', name: source.name },
+      ...sections.map(option => ({
+        id: JSON.stringify([source.id, option.id]), source, section: option.name,
+        name: source.name + ' / ' + option.name,
+      }))];
+  });
+}
+
+export function boardStatuses(source?: SourceConfig): string[] {
+  if (!source) return [];
+  const field = source.properties.find(p => p.id === source.mapping.status);
+  if (field?.type === 'checkbox') return ['Not started', 'Done'];
+  return sourceStatusOptions(source).map(o => o.name);
+}
+
 export function filterTasks(
   tasks: Task[],
   list: ListId,
@@ -126,11 +146,13 @@ export function filterTasks(
   reference = new Date(),
   showOverdue = false,
 ): Task[] {
+  const view = sourceViews(sources).find(v => v.id === filters.sourceId);
   const normalizedQuery = query.trim().toLowerCase();
   return sortTasks(tasks.filter((task) => {
     if (!belongsToList(task, list, stars, reference, showOverdue)) return false;
     const source = sources.find((item) => item.id === task.sourceId);
-    if (filters.sourceId && task.sourceId !== filters.sourceId) return false;
+    if (filters.sourceId && task.sourceId !== (view?.source.id ?? filters.sourceId)) return false;
+    if (view?.section && task.section !== view.section) return false;
     if (filters.status && task.status !== filters.status) return false;
     if (filters.important && !stars.includes(task.id)) return false;
     // An unmapped source has no owner concept and must remain visible.
