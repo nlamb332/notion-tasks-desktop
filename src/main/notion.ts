@@ -264,6 +264,8 @@ function propertyFromPage(page: JsonRecord, mappedId: string): JsonRecord | unde
 }
 
 function pageTask(page: JsonRecord, source: SourceCandidate, mapping: SourceConfig["mapping"]): Task {
+  const notesField = source.properties.find(p => p.type === "rich_text" && p.name === "Notes");
+  const notes = notesField && textFromRichText(propertyFromPage(page, notesField.id)?.rich_text);
   const sectionProperty = source.properties.find(p => p.type === "select" && p.name === "Section");
   const section = sectionProperty && propertyFromPage(page, sectionProperty.id)?.select?.name;
   const titleProperty = propertyFromPage(page, mapping.title);
@@ -294,6 +296,7 @@ function pageTask(page: JsonRecord, source: SourceCandidate, mapping: SourceConf
     status,
     completed,
     lastEdited: String(page?.last_edited_time ?? ""),
+    ...(notes !== undefined ? { notes } : {}),
     ...(typeof section === "string" ? { section } : {}),
     ...(mapping.owner ? { owners: (propertyFromPage(page, mapping.owner)?.people ?? []).map((person: JsonRecord) => ({ id: String(person.id), name: String(person.name || person.person?.email || person.id) })) } : {}),
   };
@@ -421,10 +424,10 @@ export class NotionService {
     return results;
   }
 
-  async createTask(source: SourceCandidate | SourceConfig, name: string, due?: TaskDate, section?: string): Promise<Task> {
+  async createTask(source: SourceCandidate | SourceConfig, name: string, due?: TaskDate, section?: string, notes?: string): Promise<Task> {
     if (typeof name !== "string" || name.trim().length === 0) throw new TypeError("Task name must be a non-empty string.");
     const schema = await this.schemaSnapshot(source);
-    const properties = this.writeProperties(schema.candidate, schema.mapping, { name, ...(due !== undefined ? { due } : {}) });
+    const properties = this.writeProperties(schema.candidate, schema.mapping, { name, notes, ...(due !== undefined ? { due } : {}) });
     if (section) {
       const field = schema.candidate.properties.find(p => p.type === "select" && p.name === "Section" && p.id !== schema.mapping.status);
       const option = field?.options?.find(o => o.name === section);
@@ -461,6 +464,14 @@ export class NotionService {
     const currentPage = await this.request<JsonRecord>(`/pages/${encodeURIComponent(id)}`);
     const current = pageTask(currentPage, schema.candidate, schema.mapping);
     if (this.hasConflict(current, changes, expected)) return { task: current, conflict: true };
+    if (changes.notes !== undefined) {
+      const field = schema.candidate.properties.find(p => p.type === "rich_text" && p.name === "Notes");
+      const parts = field && propertyFromPage(currentPage, field.id)?.rich_text;
+      if (parts?.some((part: JsonRecord) => part.type !== "text" || part.text?.link ||
+          Object.entries(part.annotations ?? {}).some(([key, value]) => key === "color" ? value !== "default" : !!value))) {
+        throw new Error("Edit formatted notes in Notion to preserve links, mentions and formatting.");
+      }
+    }
 
     const properties = this.writeProperties(schema.candidate, schema.mapping, changes, true);
     if (Object.keys(properties).length === 0) return { task: current };
@@ -553,6 +564,7 @@ export class NotionService {
   }
 
   private hasConflict(current: Task, changes: TaskChanges, expected: Task): boolean {
+    if (changes.notes !== undefined && (current.notes ?? "") !== (expected.notes ?? "")) return true;
     if (changes.name !== undefined && current.name !== expected.name) return true;
     if (changes.due !== undefined && !datesEqual(current.due, expected.due)) return true;
     if (changes.status !== undefined && (current.status !== expected.status || current.completed !== expected.completed)) return true;
@@ -571,6 +583,11 @@ export class NotionService {
     const status = findProperty(schemaProperties, mapping.status);
     const due = mapping.due ? findProperty(schemaProperties, mapping.due) : undefined;
 
+    if (changes.notes !== undefined) {
+      const field = candidate.properties.find(p => p.type === "rich_text" && p.name === "Notes");
+      if (!field) throw new Error("The Notes field changed. Refresh your source before saving.");
+      properties[field.id] = { rich_text: changes.notes ? [{ type: "text", text: { content: changes.notes } }] : [] };
+    }
     if (changes.name !== undefined || !partial) {
       if (changes.name === undefined) throw new Error("A task name is required.");
       properties[mapping.title] = { title: [{ type: "text", text: { content: changes.name } }] };

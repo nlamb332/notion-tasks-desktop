@@ -21,6 +21,7 @@ try {
      [i?'Name':'Task']:{id:'title',name:i?'Name':'Task',type:'title',title:{}},
      [i?'Due':'Due Date']:{id:'due',name:i?'Due':'Due Date',type:'date',date:{}},
      ...(!i ? {Section:{id:'section',name:'Section',type:'select',select:{options:[{id:'home',name:'Chores'},{id:'people',name:'Relationship'}]}}} : {}),
+     Notes:{id:'notes',name:'Notes',type:'rich_text',rich_text:{}},
      Status:{id:'status',name:'Status',type:'status',status:{options:[{id:'open',name:'Not started'},{id:'progress',name:'In progress'},{id:'wait',name:'Waiting for Response'},{id:'done',name:'Done'}],groups:[{id:'todo',name:'To-do',option_ids:['open']},{id:'working',name:'In progress',option_ids:['progress','wait']},{id:'complete',name:'Complete',option_ids:['done']}]}},
      ...(i?{'Status 1':{id:'unmapped',name:'Status 1',type:'select',select:{options:[{id:'blocked',name:'Blocked'}]}}}:{})
    }});
@@ -48,7 +49,7 @@ try {
       if(failure==='known')return reply({message:'mocked create rejected'},403);
       const body=JSON.parse(init.body);const i=ids.indexOf(body.parent.data_source_id);const id=`cccccccc-cccc-cccc-cccc-${String(f.next++).padStart(12,'0')}`;
       const next=make(id,i,'');f.pages[id]=next;f.blockChildren[id]=body.children||[];
-      const fields=body.properties;for(const [key,val]of Object.entries(fields)){if(key==='title')next.properties.title.title=val.title.map(x=>({plain_text:x.text.content}));else if(key==='due')next.properties.due.date=val.date;else if(key==='section')next.properties.Section={id:'section',type:'select',select:schema(i).properties.Section.select.options.find(o=>o.id===val.select.id)};else if(key==='status'){const s=schema(i).properties.Status.status.options.find(x=>x.id===val.status.id);next.properties.status.status=s;}}
+      const fields=body.properties;for(const [key,val]of Object.entries(fields)){if(key==='title')next.properties.title.title=val.title.map(x=>({plain_text:x.text.content}));else if(key==='due')next.properties.due.date=val.date;else if(key==='notes')next.properties.Notes={id:'notes',type:'rich_text',rich_text:val.rich_text};else if(key==='section')next.properties.Section={id:'section',type:'select',select:schema(i).properties.Section.select.options.find(o=>o.id===val.select.id)};else if(key==='status'){const s=schema(i).properties.Status.status.options.find(x=>x.id===val.status.id);next.properties.status.status=s;}}
       f.writes.push({method,body});const createdName=body.properties.title.title.map(x=>x.text.content).join('');if(createdName===f.pauseCreateName){f.pendingCreateName=createdName;await new Promise(resolve=>{f.releaseCreate=resolve;});f.pendingCreateName=null;}return failure==='ambiguous'?reply({message:'mocked gateway timeout after create'},500):reply({id});
     }
     if(p.startsWith('/pages/')){
@@ -57,7 +58,7 @@ try {
         const body=JSON.parse(init.body);
         if(f.pauseStatus && body.properties.status) { f.pendingStatus = true; await new Promise(resolve=>{f.releaseStatus=resolve;}); }
         f.writes.push({method,body});for(const[key,val]of Object.entries(body.properties)){
-         if(key==='title')row.properties.title.title=val.title.map(x=>({plain_text:x.text.content}));else if(key==='due')row.properties.due.date=val.date;else if(key==='status')row.properties.status.status=schema(0).properties.Status.status.options.find(x=>x.id===val.status.id);else throw new Error('Unmapped write');
+         if(key==='title')row.properties.title.title=val.title.map(x=>({plain_text:x.text.content}));else if(key==='notes')row.properties.Notes={id:'notes',type:'rich_text',rich_text:val.rich_text};else if(key==='due')row.properties.due.date=val.date;else if(key==='status')row.properties.status.status=schema(0).properties.Status.status.options.find(x=>x.id===val.status.id);else throw new Error('Unmapped write');
         }row.last_edited_time=new Date().toISOString();
       }return reply(row);
     }
@@ -168,6 +169,8 @@ try {
  const localToday=await page.evaluate(()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;});
  assert.equal(await page.locator('.draft-panel input[type="date"]').inputValue(),localToday);
  await page.getByRole('textbox',{name:'Task title',exact:true}).fill('Created through interface');
+ const notesBox=page.getByLabel('Task notes',{exact:true});
+ await notesBox.fill('First line\nSecond line');
  await page.locator('.draft-panel input[type="date"]').fill('2026-10-22');
  await page.getByRole('checkbox',{name:'Favorite this task',exact:true}).check();
  assert.equal((await page.evaluate(()=>window.desktop.getState())).tasks.length,7);
@@ -178,7 +181,30 @@ try {
  const interfaceState=await page.evaluate(()=>window.desktop.getState());
  const interfaceTask=interfaceState.tasks.find(t=>t.name==='Created through interface');
  assert.equal(interfaceTask.due.start,'2026-10-22');assert.ok(interfaceState.stars.includes(interfaceTask.id));
+ assert.equal(interfaceTask.notes,'First line\nSecond line');
  await page.getByRole('button',{name:'Open Created through interface',exact:true}).click();
+ await expect(notesBox).toHaveValue('First line\nSecond line');
+ const saveNotes=page.getByRole('button',{name:'Save changes',exact:true});
+ for (const note of ['Updated\nFollow up','']) {
+   await notesBox.fill(note);
+   await saveNotes.click();
+   await expect(saveNotes).toBeDisabled();
+   await expect.poll(async()=>page.evaluate(id=>window.desktop.getState().then(s=>s.tasks.find(t=>t.id===id)?.notes),interfaceTask.id)).toBe(note);
+   await page.evaluate(()=>window.desktop.refresh());
+   await expect(notesBox).toHaveValue(note);
+ }
+ await notesBox.fill('Local draft');
+ await app.evaluate((_,id)=>{
+   globalThis.__fixture.pages[id].properties.Notes.rich_text=[{type:'text',plain_text:'Remote edit'}];
+ },interfaceTask.id);
+ await saveNotes.click();
+ await expect(page.locator('.remote-notes')).toContainText('Remote edit');
+ await expect(notesBox).toHaveValue('Local draft');
+ await page.getByRole('button',{name:'Reload current'}).click();
+ await expect(notesBox).toHaveValue('Remote edit');
+ await expect(saveNotes).toBeDisabled();
+
+
  await page.getByRole('button',{name:'Close task details',exact:true}).click();
  await page.screenshot({path:path.join(root,'.cache','tasks.png')});
  await page.getByRole('button',{name:'Open Plan the week',exact:true}).click();
@@ -214,7 +240,7 @@ try {
  const fixture=await app.evaluate(()=>globalThis.__fixture);
  assert.equal(fixture.pages[school.id].properties.unmapped.select.name,'Blocked');
  assert.deepEqual(fixture.writes.filter(w=>w.body.properties.section).map(w=>[w.method,w.body.properties.section]),[['POST',{select:{id:'people'}}]]);
- assert.ok(fixture.writes.every(w=>Object.keys(w.body.properties).every(k=>['title','due','status','section'].includes(k))));
+ assert.ok(fixture.writes.every(w=>Object.keys(w.body.properties).every(k=>['title','due','status','section','notes'].includes(k))));
  const concurrentId='breakdown-concurrent-identity-fixture';const concurrentSteps=[{name:'Delayed breakdown child',estimateMinutes:30,order:0}];
  await app.evaluate(()=>{globalThis.__fixture.pauseCreateName='Delayed breakdown child';});
  const pendingBreakdown=page.evaluate(({id,parent,steps})=>window.desktop.createBreakdown(id,parent,steps),{id:concurrentId,parent:breakdownParent,steps:concurrentSteps});
@@ -247,5 +273,5 @@ try {
  assert.equal(restartedState.planning.operations.find(o=>o.id===restartId).status,'complete');
  assert.equal(restartedState.planning.tasks.find(x=>x.ref.taskId===restartChild.id).estimateMinutes,35);
  assert.deepEqual(errors,[]);
- console.log(JSON.stringify({result:'PASS',checks:['section filtering and creation','Kanban drop, complete and reopen','synthetic database URLs','two sources','duplicate source','persisted source tag color','explicit appearance preference','edit correct source','complete and reopen','conflict','create','partial breakdown links and estimates','known failure and safe resume','ambiguous outcome and explicit reconciliation','restart recovery','duplicate child prevention','concurrent task creation keeps exact provider identity','offline writes blocked','offline local star','Status 1 untouched','renderer list and detail','encrypted credential storage','disconnect deletes credential','last successful sync persisted'],writes:fixture.writes.length,data,screenshots:['.cache/tasks.png','.cache/details.png','.cache/compact.png']},null,2));
+ console.log(JSON.stringify({result:'PASS',checks:['create, edit, refresh and clear notes','remote note conflicts','section filtering and creation','Kanban drop, complete and reopen','synthetic database URLs','two sources','duplicate source','persisted source tag color','explicit appearance preference','edit correct source','complete and reopen','conflict','create','partial breakdown links and estimates','known failure and safe resume','ambiguous outcome and explicit reconciliation','restart recovery','duplicate child prevention','concurrent task creation keeps exact provider identity','offline writes blocked','offline local star','Status 1 untouched','renderer list and detail','encrypted credential storage','disconnect deletes credential','last successful sync persisted'],writes:fixture.writes.length,data,screenshots:['.cache/tasks.png','.cache/details.png','.cache/compact.png']},null,2));
 }finally{await app.close();}

@@ -56,7 +56,7 @@ type Service = {
   resolveSource(url: string): Promise<unknown>;
   inspectSource(id: string): Promise<unknown>;
   listTasks(source: SourceConfig): Promise<unknown>;
-  createTask(source: SourceConfig, name: string, due?: TaskDate, section?: string): Promise<unknown>;
+  createTask(source: SourceConfig, name: string, due?: TaskDate, section?: string, notes?: string): Promise<unknown>;
   updateTask(source: SourceConfig, id: string, changes: TaskChanges, expected: Task): Promise<unknown>;
 };
 
@@ -221,6 +221,7 @@ function cleanTask(value: unknown, sourceId: string, provider: SourceProvider = 
     status: typeof item.status === "string" ? item.status : "",
     completed: typeof item.completed === "boolean" ? item.completed : false,
     lastEdited: typeof item.lastEdited === "string" ? item.lastEdited : new Date().toISOString(),
+    ...(typeof item.notes === "string" ? { notes: item.notes } : {}),
     ...(typeof item.section === "string" ? { section: item.section } : {}),
     ...(Array.isArray(item.owners) ? { owners: cleanTaskOwners(item.owners) } : {}),
   };
@@ -1274,7 +1275,9 @@ export class DesktopRuntime {
     if (!this.isSyncCurrent(this.sourceGeneration, service, source) || !this.state.sources.some(item => item.id === sourceId)) throw new Error("The connection or source changed; refresh before creating a task");
     const section = value.section === undefined ? undefined : stringValue(value.section, "section");
     if (section && (refreshed.provider ?? "notion") !== "notion") throw new Error("Sections require a Notion source");
-    const created = section ? await service.createTask(refreshed, name, due, section) : await service.createTask(refreshed, name, due);
+    const notes = this.cleanNotes(value.notes, refreshed);
+    const created = notes ? await service.createTask(refreshed, name, due, section, notes)
+      : section ? await service.createTask(refreshed, name, due, section) : await service.createTask(refreshed, name, due);
     if (!this.isSyncCurrent(this.sourceGeneration, service, source) || !this.state.sources.some(item => item.id === sourceId)) throw new Error(`The task was created in ${source.provider === "plane" ? "Plane" : "Notion"}, but its source was disconnected. Reconnect to view it`);
     this.sourceGeneration += 1;
     this.state.sync.syncing = false;
@@ -1300,11 +1303,12 @@ export class DesktopRuntime {
     const id = stringValue(value.id, "id");
     const expected = value.expected as Task;
     if (!isRecord(expected) || expected.id !== id || typeof expected.sourceId !== "string") throw new TypeError("expected task is invalid");
-    const changes = this.cleanChanges(value.changes);
+
     const task = this.state.tasks.find((item) => item.id === id && item.sourceId === expected.sourceId);
     if (!task) throw new Error("Task not found");
     const source = this.state.sources.find((item) => item.id === task.sourceId);
     if (!source) throw new Error("Source not found");
+    const changes = this.cleanChanges(value.changes, source);
     this.requireOnline(source);
     return this.withSourceWrite(source.id, async () => {
     const service = this.serviceForSource(source);
@@ -1318,9 +1322,19 @@ export class DesktopRuntime {
     });
   }
 
-  private cleanChanges(value: unknown): TaskChanges {
+  private cleanNotes(value: unknown, source: SourceConfig): string | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== "string" || value.length > 2000) throw new TypeError("Notes must contain at most 2,000 characters.");
+    if (source.provider === "plane" || !source.properties.some(p => p.name === "Notes" && p.type === "rich_text")) {
+      throw new Error("Refresh the Notion source to use the Notes text property.");
+    }
+    return value;
+  }
+
+  private cleanChanges(value: unknown, source: SourceConfig): TaskChanges {
     if (!isRecord(value)) throw new TypeError("changes is invalid");
     const changes: TaskChanges = {};
+    if (value.notes !== undefined) changes.notes = this.cleanNotes(value.notes, source);
     if (value.name !== undefined) changes.name = stringValue(value.name, "name");
     if (value.status !== undefined) changes.status = stringValue(value.status, "status");
     if (value.due !== undefined) changes.due = taskDate(value.due) as TaskDate;

@@ -69,6 +69,10 @@ function ensureChanges(value: unknown): TaskChanges {
   if (typeof value !== "object" || value === null) throw new TypeError("changes is invalid");
   const input = value as Record<string, unknown>;
   const changes: TaskChanges = {};
+  if (input.notes !== undefined) {
+    if (typeof input.notes !== "string") throw new TypeError("Invalid notes");
+    changes.notes = input.notes;
+  }
   if (input.name !== undefined) changes.name = ensureString(input.name, "name");
   if (input.status !== undefined) changes.status = ensureString(input.status, "status");
   if (input.due !== undefined) changes.due = ensureTaskDate(input.due) as TaskDate;
@@ -98,9 +102,9 @@ const desktop: DesktopAPI = {
   saveSource: (source: SourceConfig) => ipcRenderer.invoke(channels.saveSource, source),
   removeSource: (id) => ipcRenderer.invoke(channels.removeSource, ensureString(id, "id")),
   refresh: () => ipcRenderer.invoke(channels.refresh),
-  createTask: (sourceId, name, due, favorite, section) => {
+  createTask: (sourceId, name, due, favorite, section, notes) => {
     if (favorite !== undefined && typeof favorite !== "boolean") throw new TypeError("favorite must be boolean");
-    return ipcRenderer.invoke(channels.createTask, { sourceId: ensureString(sourceId, "sourceId"), name: ensureString(name, "name"), due: ensureTaskDate(due), ...(section === undefined ? {} : { section: ensureString(section, "section") }), ...(favorite === undefined ? {} : { favorite }) });
+    return ipcRenderer.invoke(channels.createTask, { sourceId: ensureString(sourceId, "sourceId"), name: ensureString(name, "name"), due: ensureTaskDate(due), ...(notes === undefined ? {} : { notes }), ...(section === undefined ? {} : { section: ensureString(section, "section") }), ...(favorite === undefined ? {} : { favorite }) });
   },
   updateTask: (id, changes, expected: Task) => ipcRenderer.invoke(channels.updateTask, { id: ensureString(id, "id"), changes: ensureChanges(changes), expected }),
   toggleStar: (id) => ipcRenderer.invoke(channels.toggleStar, ensureString(id, "id")),

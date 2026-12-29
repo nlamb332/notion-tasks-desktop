@@ -152,7 +152,7 @@ function applyTheme(preference: ThemePreference): () => void {
 }
 
 function taskVersionChanged(left: Task, right: Task): boolean {
-  return left.id !== right.id || left.name !== right.name || left.status !== right.status || left.completed !== right.completed || left.lastEdited !== right.lastEdited || JSON.stringify(left.due) !== JSON.stringify(right.due);
+  return left.id !== right.id || left.notes !== right.notes || left.name !== right.name || left.status !== right.status || left.completed !== right.completed || left.lastEdited !== right.lastEdited || JSON.stringify(left.due) !== JSON.stringify(right.due);
 }
 
 function App() {
@@ -261,7 +261,7 @@ function App() {
     }
   }
 
-  async function createTask(viewId: string, name: string, due?: TaskDate, favorite = false): Promise<Task | null> {
+  async function createTask(viewId: string, name: string, due?: TaskDate, favorite = false, notes?: string): Promise<Task | null> {
     if (!apiAvailable() || !name.trim()) return null;
     const view = sourceViews(state?.sources ?? []).find(v => v.id === viewId);
     const sourceId = view?.source.id ?? viewId;
@@ -271,7 +271,7 @@ function App() {
     }
     try {
       const beforeIds = new Set(state?.tasks.map((task) => task.id) ?? []);
-      const next = await window.desktop.createTask(sourceId, name.trim(), due, favorite, view?.section || undefined);
+      const next = await window.desktop.createTask(sourceId, name.trim(), due, favorite, view?.section || undefined, notes);
       const created = next.tasks.find((task) => !beforeIds.has(task.id) && task.sourceId === sourceId) ?? null;
       try {
         setState(await window.desktop.setSettings({ lastSourceId: sourceId }));
@@ -490,11 +490,24 @@ function CompactView({ state, owner, onOwner, activeView, onView, sourceId, onSo
   </div>;
 }
 
-function DraftPanel({ state, draft, onCreate, onCreated, onClose, onNotice }: { state: AppState; draft: DraftTask; onCreate: (sourceId: string, name: string, due?: TaskDate, favorite?: boolean) => Promise<Task | null>; onCreated: (task: Task) => void; onClose: () => void; onNotice: (message: string) => void }) {
+function supportsNotes(source?: SourceConfig) {
+  return source?.provider !== 'plane' && source?.properties.some(p => p.type === 'rich_text' && p.name === 'Notes');
+}
+
+function TaskNotes({ value, onChange, disabled }: { value: string; onChange: (value: string) => void; disabled: boolean }) {
+  return <label className="task-notes">
+    <span className="property-label">Notes <small>{value.length.toLocaleString()} / 2,000</small></span>
+    <textarea aria-label="Task notes" placeholder="Add context, links, or next steps…" rows={4} maxLength={2000}
+      value={value} disabled={disabled} onChange={event => onChange(event.target.value)} />
+  </label>;
+}
+
+function DraftPanel({ state, draft, onCreate, onCreated, onClose, onNotice }: { state: AppState; draft: DraftTask; onCreate: (sourceId: string, name: string, due?: TaskDate, favorite?: boolean, notes?: string) => Promise<Task | null>; onCreated: (task: Task) => void; onClose: () => void; onNotice: (message: string) => void }) {
   const [title, setTitle] = useState(draft.name);
   const [sourceId, setSourceId] = useState(draft.sourceId || state.settings.lastSourceId || state.sources[0]?.id || '');
   const [date, setDate] = useState(draft.dueDate);
   const [time, setTime] = useState('');
+  const [notes, setNotes] = useState('');
   const [favorite, setFavorite] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -504,6 +517,7 @@ function DraftPanel({ state, draft, onCreate, onCreated, onClose, onNotice }: { 
 
   useEffect(() => {
     setTitle(draft.name);
+    setNotes('');
     setSourceId(draft.sourceId || state.settings.lastSourceId || state.sources[0]?.id || '');
     setDate(draft.dueDate);
     setTime('');
@@ -528,7 +542,7 @@ function DraftPanel({ state, draft, onCreate, onCreated, onClose, onNotice }: { 
     setError(null);
     try {
       const due = date ? taskDateFromInputs(date, time, null) : undefined;
-      const created = await onCreate(sourceId, title, due, favorite);
+      const created = await onCreate(sourceId, title, due, favorite, supportsNotes(source) && notes ? notes : undefined);
       if (created) onCreated(created);
       else setError('The task could not be created. Try again.');
     } catch (reason) {
@@ -541,6 +555,7 @@ function DraftPanel({ state, draft, onCreate, onCreated, onClose, onNotice }: { 
 
   return <aside className="detail-panel draft-panel"><div className="detail-header"><span>New task</span><button className="icon-button" aria-label="Close new task" onClick={onClose}><X size={17} /></button></div><div className="detail-scroll">
     <label className="detail-title"><input autoFocus value={title} onChange={(event) => setTitle(event.target.value)} aria-label="Task title" placeholder="Task name" /></label>
+    {supportsNotes(source) && <TaskNotes value={notes} onChange={setNotes} disabled={saving} />}
      <div className="detail-property"><div className="property-icon"><Calendar size={16} /></div><div className="property-content"><span className="property-label">Due date</span><div className="date-edit-row"><input type="date" value={date} onChange={(event) => setDate(event.target.value)} /><input type="time" value={time} disabled={!date || dateOnly} aria-label="Due time" onChange={(event) => setTime(event.target.value)} /><button className="clear-date" disabled={!date} onClick={() => { setDate(''); setTime(''); }}>Clear</button></div><span className="property-hint">{dateOnly ? 'Optional · Plane uses date-only due dates' : 'Optional · saved as your local time'}</span></div></div>
     <div className="detail-property"><div className={`property-icon ${favorite ? 'favorite-icon' : ''}`}><Star size={16} fill={favorite ? 'currentColor' : 'none'} /></div><label className="property-content favorite-option"><span className="favorite-option-main"><span className="property-label">Favorite</span><input aria-label="Favorite this task" type="checkbox" checked={favorite} onChange={(event) => setFavorite(event.target.checked)} disabled={saving} /></span><span className="property-hint">Keep this task in your Important list.</span></label></div>
     <div className="detail-property"><div className="property-icon"><Database size={16} /></div><div className="property-content"><span className="property-label">Source</span><select aria-label="New task source" value={sourceId} onChange={(event) => setSourceId(event.target.value)} disabled={saving || !state.sources.length}>{sourceViews(state.sources).map(view => <option key={view.id} value={view.id}>{view.name}</option>)}</select><span className="property-hint">{online ? 'Online · ready to save' : 'Offline · reconnect before saving'}</span></div></div>
@@ -625,6 +640,7 @@ function DetailPanel({ state, task, onState, onClose, onNotice, onSelectTask }: 
   const [title, setTitle] = useState(task.name);
   const [date, setDate] = useState(dateInputValue(task.due));
   const [time, setTime] = useState(timeInputValue(task.due));
+  const [notes, setNotes] = useState(task.notes ?? '');
   const [status, setStatus] = useState(task.status);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<Task | null>(null);
@@ -647,7 +663,8 @@ function DetailPanel({ state, task, onState, onClose, onNotice, onSelectTask }: 
   const options = sourceStatusOptions(source);
   const baselineDate = dateInputValue(baseline.due);
   const baselineTime = timeInputValue(baseline.due);
-  const dirty = title !== baseline.name || status !== baseline.status || date !== baselineDate || time !== baselineTime;
+  const notesChanged = notes !== (baseline.notes ?? '');
+  const dirty = notesChanged || title !== baseline.name || status !== baseline.status || date !== baselineDate || time !== baselineTime;
 
   useEffect(() => setEstimate(planRow?.estimateMinutes?.toString() ?? ''), [task.id, planRow?.estimateMinutes]);
   async function saveEstimate(value: number | null) { try { onState(await window.desktop.setTaskEstimate(taskRef,value)); setEstimate(value?.toString() ?? ''); onNotice(value === null ? 'Estimate cleared.' : 'Estimate saved.'); } catch(e) { onNotice(e instanceof Error ? e.message : 'Unable to save estimate.'); } }
@@ -670,6 +687,7 @@ function DetailPanel({ state, task, onState, onClose, onNotice, onSelectTask }: 
       setDate(dateInputValue(task.due));
       setTime(timeInputValue(task.due));
       setStatus(task.status);
+      setNotes(task.notes ?? '');
       setConflict(null);
       return;
     }
@@ -680,11 +698,12 @@ function DetailPanel({ state, task, onState, onClose, onNotice, onSelectTask }: 
       setDate(dateInputValue(task.due));
       setTime(timeInputValue(task.due));
       setStatus(task.status);
+      setNotes(task.notes ?? '');
       setConflict(null);
     } else {
       setConflict(task);
     }
-  }, [task.id, task.name, task.status, task.completed, task.lastEdited, task.due?.start, task.due?.end, task.due?.time_zone, baseline, dirty]);
+  }, [task.id, task.notes, task.name, task.status, task.completed, task.lastEdited, task.due?.start, task.due?.end, task.due?.time_zone, baseline, dirty]);
 
   function reloadCurrent() {
     if (!conflict) return;
@@ -693,12 +712,14 @@ function DetailPanel({ state, task, onState, onClose, onNotice, onSelectTask }: 
     setDate(dateInputValue(conflict.due));
     setTime(timeInputValue(conflict.due));
     setStatus(conflict.status);
+    setNotes(conflict.notes ?? '');
     setConflict(null);
     onNotice(`Current ${providerLabel(provider)} values loaded.`);
   }
 
   function reviewAndKeepDraft() {
     if (!conflict) return;
+    if (!notesChanged) setNotes(conflict.notes ?? '');
     setBaseline(conflict);
     setConflict(null);
     onNotice('Current values reviewed. Save again explicitly to keep your draft.');
@@ -707,6 +728,7 @@ function DetailPanel({ state, task, onState, onClose, onNotice, onSelectTask }: 
   async function save() {
     if (!apiAvailable() || !editable || !dirty || !title.trim() || conflict) return;
     const changes: TaskChanges = {};
+    if (notesChanged) changes.notes = notes;
     if (title !== baseline.name) changes.name = title.trim();
     if (status !== baseline.status) changes.status = status;
     if (date !== baselineDate || time !== baselineTime) changes.due = taskDateFromInputs(date, time, baseline.due);
@@ -724,6 +746,7 @@ function DetailPanel({ state, task, onState, onClose, onNotice, onSelectTask }: 
         setDate(dateInputValue(result.task.due));
         setTime(timeInputValue(result.task.due));
         setStatus(result.task.status);
+        setNotes(result.task.notes ?? '');
         setConflict(null);
         onNotice('Task saved.');
       }
@@ -735,8 +758,9 @@ function DetailPanel({ state, task, onState, onClose, onNotice, onSelectTask }: 
   }
 
   return <aside className="detail-panel"><div className="detail-header"><span>Task details</span><button className="icon-button" aria-label="Close task details" onClick={onClose}><X size={17} /></button></div><div className="detail-scroll">
-    {conflict ? <div className="conflict-card"><div><strong>Changed in {providerLabel(provider)}</strong><span>Current: “{conflict.name}” · {conflict.status || 'No status'}</span></div><div className="conflict-actions"><button className="button button-secondary" onClick={reloadCurrent}>Reload current</button><button className="button button-secondary" onClick={reviewAndKeepDraft}>Keep my draft</button></div><span className="muted">Save is paused until you review the current values.</span></div> : null}
+    {conflict ? <div className="conflict-card"><div><strong>Changed in {providerLabel(provider)}</strong><span>Current: “{conflict.name}” · {conflict.status || 'No status'}</span>{conflict.notes !== baseline.notes && <span className="remote-notes">Current notes in Notion — {conflict.notes || 'Empty'}</span>}</div><div className="conflict-actions"><button className="button button-secondary" onClick={reloadCurrent}>Reload current</button><button className="button button-secondary" onClick={reviewAndKeepDraft}>Keep my draft</button></div><span className="muted">Save is paused until you review the current values.</span></div> : null}
     <label className="detail-title"><input value={title} onChange={(event) => setTitle(event.target.value)} disabled={!editable} aria-label="Task title" /></label>
+    {supportsNotes(source) && <TaskNotes value={notes} onChange={setNotes} disabled={!editable || saving} />}
      <div className="detail-property"><div className="property-icon"><Calendar size={16} /></div><div className="property-content"><span className="property-label">Due date</span><div className="date-edit-row"><input type="date" value={date} disabled={!editable} onChange={(event) => setDate(event.target.value)} /><input type="time" value={time} disabled={!editable || !date || dateOnly} aria-label="Due time" onChange={(event) => setTime(event.target.value)} /><button className="clear-date" disabled={!editable || !date} onClick={() => { setDate(''); setTime(''); }}>Clear</button></div><span className="property-hint">{dateOnly ? 'Plane date-only due date' : baseline.due?.end ? `Range ends ${displayDateTime({ start: baseline.due.end, end: null })}` : baseline.due?.time_zone ? `Timezone: ${baseline.due.time_zone}` : 'Local time'}</span></div></div>
     <div className="detail-property"><div className="property-icon"><Flag size={16} /></div><div className="property-content"><span className="property-label">Status</span>{options.length ? <select value={status} disabled={!editable} onChange={(event) => setStatus(event.target.value)}>{!options.some((option) => option.name === status) ? <option value={status}>{status || 'Current status'}</option> : null}{options.map((option) => <option key={option.id} value={option.name}>{option.name}</option>)}</select> : <input value={status} disabled={!editable} onChange={(event) => setStatus(event.target.value)} placeholder="No status" />}</div></div>
     <div className="planning-estimate"><div><span className="property-label">{breakdownChildren.length?'Breakdown rollup':'Planning estimate'}</span><small>{breakdownChildren.length?'Containers use child task estimates for their rollup.':'Local metadata · maximum 100,000 minutes'}</small></div><div className="estimate-entry"><input aria-label="Task estimate in minutes" type="number" min="1" max="100000" step="1" placeholder="Unknown" value={estimate} disabled={breakdownChildren.length>0} onChange={e=>setEstimate(e.target.value)} /><button className="button button-secondary" disabled={breakdownChildren.length>0||estimate===(planRow?.estimateMinutes?.toString()??'')} onClick={()=>void saveEstimate(estimate===''?null:Number(estimate))}>Save</button></div>{!breakdownChildren.length&&planRow?.estimateMinutes!==null&&planRow?.estimateMinutes!==undefined?<small>{planRow.estimateMinutes} min total · {taskRemainingKnown} min remaining after future approved blocks</small>:null}<div className="estimate-presets">{[15,30,60,90,120].map(n=><button key={n} disabled={breakdownChildren.length>0} onClick={()=>void saveEstimate(n)}>{n}m</button>)}<button disabled={breakdownChildren.length>0} onClick={()=>void saveEstimate(null)}>Unknown</button></div>{planRow?.parent ? <p className="planning-link-note">Part of <button className="text-button" onClick={()=>{const parent=state.tasks.find(t=>t.id===planRow.parent!.taskId&&t.sourceId===planRow.parent!.sourceId);if(parent)onSelectTask(parent)}}>{state.tasks.find(t=>t.id===planRow.parent!.taskId&&t.sourceId===planRow.parent!.sourceId)?.name ?? 'unavailable parent'}</button> · local link</p> : null}{breakdownChildren.length ? <div className="planning-link-note"><span>Breakdown total: {knownTotal}{unknownTotal||unavailableChildren?' known minutes · incomplete':''} · remaining: {remainingKnown}{breakdownChildren.some(x=>x.estimateMinutes===null&&!state.tasks.find(t=>t.id===x.ref.taskId&&t.sourceId===x.ref.sourceId)?.completed)?' known minutes · incomplete':''}</span>{breakdownChildren.map(child=>{const linked=state.tasks.find(t=>t.id===child.ref.taskId&&t.sourceId===child.ref.sourceId);return linked?<button className="text-button" key={linked.id} onClick={()=>onSelectTask(linked)}>{linked.completed?'✓ ':''}{linked.name} · {child.estimateMinutes??'Unknown'} min</button>:null})}</div> : <button className="text-button" onClick={()=>setBreakdownOpen(v=>!v)}>{breakdownOpen?'Close breakdown':'Break it down into child tasks'}</button>}</div>

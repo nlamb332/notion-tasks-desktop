@@ -16,7 +16,7 @@ export function cleanTaskOwners(value: unknown): TaskOwner[] {
  }
  return [...owners.values()];
 }
-export interface Task { id: string; sourceId: string; name: string; url: string; due: TaskDate; status: string; completed: boolean; lastEdited: string; section?: string; owners?: TaskOwner[] }
+export interface Task { id: string; sourceId: string; name: string; url: string; due: TaskDate; status: string; completed: boolean; lastEdited: string; section?: string; notes?: string; owners?: TaskOwner[] }
 export interface TaskRef { provider: SourceProvider; sourceId: string; taskId: string }
 export interface TaskPlanning { ref: TaskRef; estimateMinutes: number | null; parent: TaskRef | null; stepOrder: number; selected: boolean }
 export interface CalendarEvent { id: string; title: string; start: string; end: string; allDay?: boolean; remote?: OwnedCalendarEventRef; ownership?: import("./calendar").CalendarOwnership }
@@ -58,7 +58,7 @@ export interface SourceConfig extends SourceCandidate { color?: SourceColor; map
 export interface DesktopSettings { compact: boolean; showOverdue?: boolean; alwaysOnTop: boolean; launchAtLogin: boolean; selectedList: string; lastSourceId: string; theme?: ThemePreference; bounds?: { x: number; y: number; width: number; height: number }; fullBounds?: { x: number; y: number; width: number; height: number }; compactBounds?: { x: number; y: number; width: number; height: number } }
 export interface SyncState { syncing: boolean; lastSync: string | null; errors: Record<string, string>; onlineSources: string[] }
 export interface AppState { connected: boolean; sources: SourceConfig[]; tasks: Task[]; stars: string[]; settings: DesktopSettings; sync: SyncState; connections?: Partial<Record<SourceProvider, ProviderConnectionState>>; planning?: PlanningData }
-export interface TaskChanges { name?: string; due?: TaskDate; status?: string }
+export interface TaskChanges { notes?: string; name?: string; due?: TaskDate; status?: string }
 export interface UpdateResult { task: Task; conflict?: boolean }
 export interface AppUpdateState {
  currentVersion: string;
@@ -83,7 +83,7 @@ export interface DesktopAPI {
  setSourceColor(sourceId: string, color: SourceColor): Promise<AppState>;
  removeSource(id: string): Promise<AppState>;
  refresh(): Promise<AppState>;
- createTask(sourceId: string, name: string, due?: TaskDate, favorite?: boolean, section?: string): Promise<AppState>;
+ createTask(sourceId: string, name: string, due?: TaskDate, favorite?: boolean, section?: string, notes?: string): Promise<AppState>;
  updateTask(id: string, changes: TaskChanges, expected: Task): Promise<UpdateResult>;
  toggleStar(id: string): Promise<AppState>;
  setSettings(settings: Partial<DesktopSettings>): Promise<AppState>;

@@ -535,3 +535,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .lane article button { padding: 0; background: none; border: 0; text-align: left; color: var(--text); font-size: 13px; font-weight: 600; }
 .lane article button:hover { color: var(--blue); }
 .lane select { min-width: 0; width: 100%; font-size: 11px; background: var(--panel-muted); color: var(--text); padding: 5px; border: 1px solid var(--line); border-radius: 6px; }
+
+.task-notes { display: grid; gap: 8px; margin-bottom: 16px; }
+.task-notes span { display: flex; justify-content: space-between; align-items: center; }
+.task-notes small { color: var(--muted); font-weight: 400; }
+.task-notes textarea { width: 100%; min-height: 88px; resize: vertical; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; line-height: 1.5; }
+.task-notes textarea:focus { outline: 2px solid var(--blue); outline-offset: 1px; }
+.remote-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
